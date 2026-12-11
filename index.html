@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solis cuff turntable</title>
+<meta name="claude:search" content="A 360-degree turntable viewer for a polished silver cuff bracelet with sun-ray points, rendered on a lavender-to-black studio backdrop. Drag or swipe to turn the piece, scrub with the slider or arrow keys, or jump to front, side and back views. Works like an online shop's 360 spin viewer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE occasion, hushed and exact: a jeweller showing one piece
+   IDEA the jeweller's display turntable under a lit backdrop; the piece turns as the hand turns it
+   PICTURE the rendered cuff itself, its lavender-to-black studio backdrop carried to every edge of the window
+   COLOUR lavender sky from the render, black floor, dark violet ink on the sky, silver-white on the black
+   TYPE Cormorant Garamond 500 for the name, Inter for the controls
+   LAYOUT one screen: the stage fills the window, name in the sky top left, controls on the black at the bottom; same order on a phone */
+:root{color-scheme:dark;--ink:#17131f;--ink2:#2e2840;--silver:#ecebf2;--dim:#aeabbd;--line:rgba(236,235,242,.24);--glass:rgba(10,8,16,.55)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:#000;color:var(--silver);font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;outline:none}
+#stage.drag{cursor:grabbing}
+header{position:fixed;z-index:1;top:0;left:0;padding:max(22px,env(safe-area-inset-top)) 24px 0 max(24px,env(safe-area-inset-left));color:var(--ink);pointer-events:none}
+h1{font:500 clamp(36px,5vw,52px)/1.05 "Cormorant Garamond",Georgia,serif;letter-spacing:-.01em;margin:0}
+header p{margin:6px 0 0;font-size:15px;color:var(--ink2)}
+.bar{position:fixed;z-index:1;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(640px,calc(100% - 32px));display:grid;gap:12px}
+.row{display:flex;align-items:center;gap:14px}
+.views{justify-content:center;flex-wrap:wrap;gap:8px}
+button{font:500 14px/1 Inter,system-ui,sans-serif;color:var(--silver);background:var(--glass);border:1px solid var(--line);border-radius:999px;min-height:44px;padding:0 18px;cursor:pointer}
+button:hover{border-color:rgba(236,235,242,.55)}
+button:active{transform:translateY(1px)}
+button:focus-visible,input:focus-visible,#stage:focus-visible{outline:2px solid #d9d2ff;outline-offset:3px}
+button[aria-pressed=true]{background:var(--silver);color:#120f1a;border-color:var(--silver)}
+#play{width:44px;padding:0;display:grid;place-items:center;flex:none}
+#play svg{width:16px;height:16px;fill:currentColor}
+#deg{flex:none;width:3.2em;text-align:right;font-variant-numeric:tabular-nums;color:var(--dim);font-size:15px}
+input[type=range]{flex:1;-webkit-appearance:none;appearance:none;background:transparent;height:44px;margin:0;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:2px;background:var(--line);border-radius:2px}
+input[type=range]::-moz-range-track{height:2px;background:var(--line);border-radius:2px}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-9px;border-radius:50%;background:var(--silver);border:0;box-shadow:0 0 0 4px rgba(236,235,242,.15)}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:var(--silver);border:0;box-shadow:0 0 0 4px rgba(236,235,242,.15)}
+#load{display:grid;gap:8px;justify-items:center;font-size:14px;color:var(--dim)}
+#load .track{width:min(260px,70%);height:2px;background:var(--line);border-radius:2px;overflow:hidden}
+#lbar{height:100%;width:0;background:var(--silver)}
+#load[hidden]{display:none}
+@media(max-width:600px){header{padding-left:max(18px,env(safe-area-inset-left))}.bar{gap:8px}button{padding:0 14px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Solis cuff</h1>
+  <p>Drag or swipe to turn it.</p>
+</header>
+<canvas id="stage" tabindex="0" role="img" aria-label="Silver cuff, front view"></canvas>
+<div class="bar">
+  <div id="load" aria-live="polite"><span id="ltxt">Loading views 0 of 72</span><div class="track"><div id="lbar"></div></div></div>
+  <div class="row">
+    <button id="play" aria-pressed="false" aria-label="Turn by itself"><svg viewBox="0 0 16 16" aria-hidden="true"><path id="picon" d="M4 2.5v11l9-5.5z"/></svg></button>
+    <input id="angle" type="range" min="0" max="71" step="1" value="0" aria-label="Angle">
+    <span id="deg">0°</span>
+  </div>
+  <div class="row views">
+    <button data-i="0">Front</button>
+    <button data-i="18">Side</button>
+    <button data-i="36">Back</button>
+    <button id="full" hidden>Full screen</button>
+  </div>
+</div>
+<script>
+{
+const N = 72, STEP = 5;
+const TURN = 1;            // +1: dragging right raises the frame index (the near face follows the hand)
+const SPIN_MS = 14000;     // one full turn when it turns by itself
+// left-edge colours of the render's backdrop, top to bottom, so the backdrop can reach every edge of the window
+const EDGE = [[149,143,181],[140,134,171],[128,122,157],[117,111,143],[104,99,128],[91,87,110],[78,75,96],[66,63,81],[54,52,66],[43,41,53],[32,31,41],[23,21,31],[14,13,23],[7,5,14],[3,2,6],[1,0,4],[0,0,2]];
+const cv = document.getElementById('stage'), cx = cv.getContext('2d');
+const sl = document.getElementById('angle'), deg = document.getElementById('deg');
+const play = document.getElementById('play'), picon = document.getElementById('picon');
+const load = document.getElementById('load'), lbar = document.getElementById('lbar'), ltxt = document.getElementById('ltxt');
+const full = document.getElementById('full');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const imgs = new Array(N);
+let got = 0, pos = 0, shown = '', spin = false, vel = 0, goal = null, raf = 0, last = 0, touched = false;
+const mod = a => ((a % N) + N) % N;
+const name = i => i === 0 ? 'front view' : i === 18 ? 'side view' : i === 36 ? 'back view' : 'turned ' + i * STEP + ' degrees';
+
+function nearest(i) {
+  for (let k = 0; k < N; k++) for (const j of [i + k, i - k]) { const m = mod(j); if (imgs[m]) return [m, imgs[m]]; }
+  return null;
+}
+function draw(force) {
+  const i = mod(Math.round(pos)), hit = nearest(i);
+  if (!hit) return;
+  const key = hit[0] + 'x' + cv.width + 'x' + cv.height;
+  if (key === shown && !force) return;
+  shown = key;
+  const im = hit[1], W = cv.width, H = cv.height, iw = im.naturalWidth, ih = im.naturalHeight;
+  const s = Math.min(W / iw, H / ih), dw = iw * s, dh = ih * s, ox = (W - dw) / 2, oy = (H - dh) / 2;
+  const g = cx.createLinearGradient(0, oy, 0, oy + dh);
+  EDGE.forEach((c, k) => g.addColorStop(k / (EDGE.length - 1), 'rgb(' + c.join(',') + ')'));
+  cx.fillStyle = g; cx.fillRect(0, 0, W, H);
+  cx.drawImage(im, ox, oy, dw, dh);
+  sl.value = i; deg.textContent = i * STEP + '°';
+  cv.setAttribute('aria-label', 'Silver cuff, ' + name(i));
+}
+function size() {
+  const d = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.round(cv.clientWidth * d); cv.height = Math.round(cv.clientHeight * d);
+  draw(true);
+}
+function setSpin(on) {
+  spin = on && !reduce; play.setAttribute('aria-pressed', String(spin));
+  play.setAttribute('aria-label', spin ? 'Stop turning' : 'Turn by itself');
+  picon.setAttribute('d', spin ? 'M4 2.5h3v11H4zM9 2.5h3v11H9z' : 'M4 2.5v11l9-5.5z');
+  if (spin) { vel = 0; goal = null; kick(); }
+}
+function interact() { touched = true; setSpin(false); goal = null; }
+function tick(t) {
+  const dt = last ? Math.min(t - last, 100) : 16; last = t;
+  if (spin) pos += N * dt / SPIN_MS;
+  else if (goal !== null) { pos += (goal - pos) * Math.min(1, dt / 110); if (Math.abs(goal - pos) < 0.02) { pos = goal; goal = null; } }
+  else if (Math.abs(vel) > 0.0004) { pos += vel * dt; vel *= Math.pow(0.93, dt / 16); }
+  else vel = 0;
+  draw();
+  if (spin || goal !== null || vel) raf = requestAnimationFrame(tick); else { raf = 0; last = 0; }
+}
+function kick() { if (!raf) { last = 0; raf = requestAnimationFrame(tick); } }
+function glide(i) {
+  interact();
+  const t = pos + (((i - pos) % N) + N + N / 2) % N - N / 2;
+  if (reduce) { pos = t; draw(); } else { goal = t; kick(); }
+}
+
+// drag and swipe, with a little momentum on release
+let drag = null;
+cv.addEventListener('pointerdown', e => {
+  interact(); vel = 0; cv.setPointerCapture(e.pointerId); cv.classList.add('drag');
+  drag = { x: e.clientX, p: pos, hist: [[e.timeStamp, pos]] };
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const per = Math.max(cv.clientWidth, 320) * 1.1 / N;
+  pos = drag.p + TURN * (e.clientX - drag.x) / per;
+  drag.hist.push([e.timeStamp, pos]); while (drag.hist.length > 2 && e.timeStamp - drag.hist[0][0] > 90) drag.hist.shift();
+  draw();
+});
+function release() {
+  if (!drag) return;
+  const h = drag.hist, a = h[0], b = h[h.length - 1];
+  vel = !reduce && b[0] - a[0] > 10 ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
+  drag = null; cv.classList.remove('drag'); kick();
+}
+cv.addEventListener('pointerup', release);
+cv.addEventListener('pointercancel', release);
+
+sl.addEventListener('input', () => { interact(); vel = 0; pos = +sl.value; draw(); });
+play.addEventListener('click', () => { touched = true; setSpin(!spin); });
+document.querySelectorAll('[data-i]').forEach(b => b.addEventListener('click', () => glide(+b.dataset.i)));
+document.addEventListener('keydown', e => {
+  if (e.target === sl || e.altKey || e.metaKey || e.ctrlKey) return;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { interact(); vel = 0; pos = Math.round(pos) + (e.key === 'ArrowRight' ? 1 : -1); draw(); e.preventDefault(); }
+  else if (e.key === 'Home') { glide(0); e.preventDefault(); }
+  else if (e.key === ' ' && (e.target === document.body || e.target === cv)) { touched = true; setSpin(!spin); e.preventDefault(); }
+});
+if (document.fullscreenEnabled) {
+  full.hidden = false;
+  full.addEventListener('click', () => {
+    const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+    if (p && p.catch) p.catch(() => { full.hidden = true; });
+  });
+  document.addEventListener('fullscreenchange', () => { full.textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'; });
+}
+
+// load every view, six at a time, front first; show each as soon as it arrives
+let next = 0;
+function progress() {
+  ltxt.textContent = 'Loading views ' + got + ' of ' + N;
+  lbar.style.width = (got / N * 100) + '%';
+  if (got === N) { load.hidden = true; if (!touched) setSpin(true); }
+}
+function one() {
+  if (next >= N) return;
+  const i = next++, im = new Image();
+  im.onload = () => { imgs[i] = im; got++; progress(); draw(); one(); };
+  im.onerror = () => { got++; progress(); one(); };
+  im.src = 'frames/' + String(i).padStart(2, '0') + '.webp';
+}
+const ro = new ResizeObserver(size); ro.observe(cv);
+for (let k = 0; k < 6; k++) one();
+}
+</script>
+</body>
+</html>
